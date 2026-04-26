@@ -1,0 +1,88 @@
+import React from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { PhoneMockup } from '@/components/PhoneMockup';
+import { FileUploader } from '@/components/FileUploader';
+import { LanguageToggle } from '@/components/LanguageToggle';
+import { toast } from 'sonner';
+
+export function SettingsControl() {
+  const [fileType, setFileType] = React.useState<'image' | 'video'>('image');
+  const [uploadedFile, setUploadedFile] = React.useState<File | null>(null);
+  const [mediaUrl, setMediaUrl] = React.useState<string>('');
+  const [isPlaying, setIsPlaying] = React.useState(false);
+  const [previewLang, setPreviewLang] = React.useState<'EN' | 'ES'>('EN');
+
+  const handleFileSelect = (file: File) => {
+    setUploadedFile(file);
+    const url = URL.createObjectURL(file);
+    setMediaUrl(url);
+    toast.success('File uploaded successfully');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-[#0A1F44] mb-2">Settings Control</h1>
+        <p className="text-[#64748B]">Manage settings screen background media</p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Left: Phone Preview */}
+        <Card className="border-[#E2E8F0] shadow-sm">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-[#0A1F44]">Live Preview</CardTitle>
+              <LanguageToggle value={previewLang} onChange={setPreviewLang} />
+            </div>
+          </CardHeader>
+          <CardContent className="flex justify-center">
+            <PhoneMockup 
+              mediaUrl={mediaUrl}
+              mediaType={fileType}
+              isPlaying={isPlaying}
+              onTogglePlay={() => setIsPlaying(!isPlaying)}
+            />
+          </CardContent>
+        </Card>
+
+        {/* Right: MdUpload Form */}
+        <Card className="border-[#E2E8F0] shadow-sm">
+          <CardHeader>
+            <CardTitle className="text-[#0A1F44]">Background MdUpload</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label>Media Type</Label>
+              <Select value={fileType} onValueChange={(v) => setFileType(v as 'image' | 'video')}>
+                <SelectTrigger className="border-[#E2E8F0]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="image">Image</SelectItem>
+                  <SelectItem value="video">Video</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            
+            <FileUploader
+              accept={fileType === 'image' ? 'image/*' : 'video/*'}
+              onFileSelect={handleFileSelect}
+              currentFile={uploadedFile}
+              label="MdUpload File"
+            />
+            
+            <Button 
+              className="w-full bg-[#10B981] hover:bg-[#0EA472] text-white"
+              onClick={() => toast.success('Background saved successfully')}
+            >
+              Save Background
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

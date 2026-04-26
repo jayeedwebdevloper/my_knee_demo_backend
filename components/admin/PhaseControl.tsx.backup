@@ -1,0 +1,1283 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import { MdAdd, MdDelete, MdEdit, MdClose, MdArrowUpward, MdArrowDownward, MdPlayCircle } from "react-icons/md";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import axios from "axios";
+import { useEditor, EditorContent } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import { TextStyle } from '@tiptap/extension-text-style';
+import { Color } from '@tiptap/extension-color';
+
+interface VideoSet {
+    setId: string;
+    reps: number;
+    videoUrl: {
+        english?: string;
+        español?: string;
+    };
+    videoKey?: {
+        english?: string;
+        español?: string;
+    };
+}
+
+interface Task {
+    taskId: string;
+    order: number;
+    difficulty: string;
+    title: {
+        english: string;
+        español: string;
+    };
+    keyPoints: {
+        english: string[];
+        español: string[];
+    };
+    safetyWarnings: {
+        english: string[];
+        español: string[];
+    };
+    videoSets: VideoSet[];
+}
+
+interface Question {
+    questionId: string;
+    question: {
+        english: string;
+        español: string;
+    };
+    options: Array<{
+        id: string;
+        text: {
+            english: string;
+            español: string;
+        };
+    }>;
+    correctOptionId: string;
+}
+
+interface FinalTest {
+    title: {
+        english: string;
+        español: string;
+    };
+    questions: Question[];
+}
+
+interface Phase {
+    phaseId: string;
+    title: {
+        english: string;
+        español: string;
+    };
+    order: number;
+    durationDays: number;
+    description: {
+        english: string;
+        español: string;
+    };
+    tasks: Task[];
+    finalTest: FinalTest | null;
+}
+
+interface PhaseProgram {
+    _id: string;
+    pathologyId: string;
+    version: number;
+    phases: Phase[];
+    createdAt: string;
+    updatedAt: string;
+}
+
+const DIFFICULTY_OPTIONS = [
+    { value: "easy", label: { english: "Easy", español: "Fácil" } },
+    { value: "medium", label: { english: "Medium", español: "Medio" } },
+    { value: "hard", label: { english: "Hard", español: "Difícil" } }
+];
+
+interface RichTextEditorProps {
+    content: string;
+    onChange: (html: string) => void;
+    lang: string;
+}
+
+function RichTextEditor({ content, onChange, lang }: RichTextEditorProps) {
+    const editor = useEditor({
+        extensions: [StarterKit, TextStyle, Color],
+        content: content,
+        immediatelyRender: false,
+        onUpdate: ({ editor }) => {
+            onChange(editor.getHTML());
+        },
+    });
+
+    if (!editor) return null;
+
+    return (
+        <div className="border rounded-lg">
+            <div className="flex gap-1 p-2 border-b bg-gray-50">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => editor.chain().focus().toggleBold().run()}
+                    className={editor.isActive('bold') ? 'bg-gray-200' : ''}
+                >
+                    <strong>B</strong>
+                </Button>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+                    className={editor.isActive('heading', { level: 2 }) ? 'bg-gray-200' : ''}
+                >
+                    H2
+                </Button>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+                    className={editor.isActive('heading', { level: 3 }) ? 'bg-gray-200' : ''}
+                >
+                    H3
+                </Button>
+                <Input
+                    type="color"
+                    className="w-10 h-8 p-1"
+                    onChange={(e) => editor.chain().focus().setColor(e.target.value).run()}
+                    title="Text Color"
+                />
+            </div>
+            <EditorContent editor={editor} className="prose max-w-none p-4 min-h-[200px]" />
+        </div>
+    );
+}
+
+export function PhaseControl() {
+    const [programs, setPrograms] = useState<PhaseProgram[]>([]);
+    const [pathologies, setPathologies] = useState<Array<{ _id: string; title: { [key: string]: string } }>>([]);
+    const [languages, setLanguages] = useState<string[]>(["english", "español"]);
+    const [isDialogOpen, setIsDialogOpen] = useState(false);
+    const [editingProgram, setEditingProgram] = useState<PhaseProgram | null>(null);
+
+    const [currentForm, setCurrentForm] = useState({
+        pathologyId: "",
+        version: 1,
+        phases: [] as Phase[]
+    });
+
+    const [uploadingVideo, setUploadingVideo] = useState(false);
+    const [expandedPhase, setExpandedPhase] = useState<string | null>(null);
+    const [expandedTask, setExpandedTask] = useState<string | null>(null);
+
+    useEffect(() => {
+        fetchPrograms();
+        fetchPathologies();
+    }, []);
+
+    const fetchPathologies = async () => {
+        try {
+            const response = await axios.get('/api/pathology');
+            setPathologies(response.data);
+        } catch (error) {
+            console.error('Error fetching pathologies:', error);
+            toast.error('Failed to fetch pathologies');
+        }
+    };
+
+    const fetchPrograms = async () => {
+        try {
+            const response = await axios.get('/api/phase');
+            setPrograms(response.data);
+        } catch (error) {
+            console.error('Error fetching programs:', error);
+            toast.error('Failed to fetch phase programs');
+        }
+    };
+
+    const openDialog = (program?: PhaseProgram) => {
+        if (program) {
+            setEditingProgram(program);
+            setCurrentForm({
+                pathologyId: program.pathologyId,
+                version: program.version,
+                phases: program.phases
+            });
+        } else {
+            setEditingProgram(null);
+            setCurrentForm({
+                pathologyId: "",
+                version: 1,
+                phases: []
+            });
+        }
+        setIsDialogOpen(true);
+    };
+
+    // Phase management
+    const addPhase = () => {
+        const newPhase: Phase = {
+            phaseId: Date.now().toString(),
+            title: { english: "", español: "" },
+            order: currentForm.phases.length + 1,
+            durationDays: 7,
+            description: { english: "", español: "" },
+            tasks: [],
+            finalTest: null
+        };
+        setCurrentForm({
+            ...currentForm,
+            phases: [...currentForm.phases, newPhase]
+        });
+    };
+
+    const removePhase = (phaseIndex: number) => {
+        const newPhases = currentForm.phases.filter((_, i) => i !== phaseIndex);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const movePhase = (index: number, direction: 'up' | 'down') => {
+        const newPhases = [...currentForm.phases];
+        const targetIndex = direction === 'up' ? index - 1 : index + 1;
+
+        if (targetIndex < 0 || targetIndex >= newPhases.length) return;
+
+        [newPhases[index], newPhases[targetIndex]] = [newPhases[targetIndex], newPhases[index]];
+        newPhases[index].order = index + 1;
+        newPhases[targetIndex].order = targetIndex + 1;
+
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    // Task management
+    const addTask = (phaseIndex: number) => {
+        const newTask: Task = {
+            taskId: Date.now().toString(),
+            order: currentForm.phases[phaseIndex].tasks.length + 1,
+            difficulty: "easy",
+            title: { english: "", español: "" },
+            keyPoints: { english: [], español: [] },
+            safetyWarnings: { english: [], español: [] },
+            videoSets: []
+        };
+
+        const newPhases = [...currentForm.phases];
+        newPhases[phaseIndex].tasks.push(newTask);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const removeTask = (phaseIndex: number, taskIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        newPhases[phaseIndex].tasks = newPhases[phaseIndex].tasks.filter((_, i) => i !== taskIndex);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const moveTask = (phaseIndex: number, taskIndex: number, direction: 'up' | 'down') => {
+        const newPhases = [...currentForm.phases];
+        const tasks = newPhases[phaseIndex].tasks;
+        const targetIndex = direction === 'up' ? taskIndex - 1 : taskIndex + 1;
+
+        if (targetIndex < 0 || targetIndex >= tasks.length) return;
+
+        [tasks[taskIndex], tasks[targetIndex]] = [tasks[targetIndex], tasks[taskIndex]];
+        tasks[taskIndex].order = taskIndex + 1;
+        tasks[targetIndex].order = targetIndex + 1;
+
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    // Video set management
+    const addVideoSet = (phaseIndex: number, taskIndex: number) => {
+        const newSet: VideoSet = {
+            setId: Date.now().toString(),
+            reps: 10,
+            videoUrl: { english: "", español: "" },
+            videoKey: { english: "", español: "" }
+        };
+
+        const newPhases = [...currentForm.phases];
+        newPhases[phaseIndex].tasks[taskIndex].videoSets.push(newSet);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const removeVideoSet = async (phaseIndex: number, taskIndex: number, setIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        const videoSet = newPhases[phaseIndex].tasks[taskIndex].videoSets[setIndex];
+
+        // Delete videos from R2
+        if (videoSet.videoKey?.english) {
+            try {
+                await axios.delete('/api/upload', { data: { key: videoSet.videoKey.english } });
+            } catch (error) {
+                console.error('Error deleting English video:', error);
+            }
+        }
+        if (videoSet.videoKey?.español) {
+            try {
+                await axios.delete('/api/upload', { data: { key: videoSet.videoKey.español } });
+            } catch (error) {
+                console.error('Error deleting Spanish video:', error);
+            }
+        }
+
+        newPhases[phaseIndex].tasks[taskIndex].videoSets =
+            newPhases[phaseIndex].tasks[taskIndex].videoSets.filter((_, i) => i !== setIndex);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+        toast.success('Video set removed');
+    };
+
+    const handleVideoUpload = async (
+        file: File,
+        phaseIndex: number,
+        taskIndex: number,
+        setIndex: number,
+        lang: 'english' | 'español'
+    ) => {
+        setUploadingVideo(true);
+        try {
+            if (!file.type.startsWith('video/')) {
+                toast.error('Please select a video file');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('folder', 'phase-videos');
+
+            const response = await axios.post('/api/upload', formData, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+
+            const newPhases = [...currentForm.phases];
+            const videoSet = newPhases[phaseIndex].tasks[taskIndex].videoSets[setIndex];
+
+            // Delete old video if exists
+            if (videoSet.videoKey?.[lang]) {
+                try {
+                    await axios.delete('/api/upload', { data: { key: videoSet.videoKey[lang] } });
+                } catch (error) {
+                    console.error('Error deleting old video:', error);
+                }
+            }
+
+            if (!videoSet.videoUrl) videoSet.videoUrl = {};
+            if (!videoSet.videoKey) videoSet.videoKey = {};
+
+            videoSet.videoUrl[lang] = response.data.url;
+            videoSet.videoKey[lang] = response.data.key;
+
+            setCurrentForm({ ...currentForm, phases: newPhases });
+            toast.success(`${lang === 'english' ? 'English' : 'Spanish'} video uploaded`);
+        } catch (error) {
+            console.error('Error uploading video:', error);
+            toast.error('Failed to upload video');
+        } finally {
+            setUploadingVideo(false);
+        }
+    };
+
+    // Array helpers (keyPoints, safetyWarnings)
+    const addArrayItem = (phaseIndex: number, taskIndex: number, field: 'keyPoints' | 'safetyWarnings', lang: 'english' | 'español', value: string) => {
+        if (!value.trim()) return;
+
+        const newPhases = [...currentForm.phases];
+        const task = newPhases[phaseIndex].tasks[taskIndex];
+        task[field][lang] = [...task[field][lang], value];
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const removeArrayItem = (phaseIndex: number, taskIndex: number, field: 'keyPoints' | 'safetyWarnings', lang: 'english' | 'español', itemIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        const task = newPhases[phaseIndex].tasks[taskIndex];
+        task[field][lang] = task[field][lang].filter((_, i) => i !== itemIndex);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    // Final Test management
+    const addFinalTest = (phaseIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        newPhases[phaseIndex].finalTest = {
+            title: { english: "", español: "" },
+            questions: []
+        };
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const removeFinalTest = (phaseIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        newPhases[phaseIndex].finalTest = null;
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const addQuestion = (phaseIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        const finalTest = newPhases[phaseIndex].finalTest;
+
+        if (!finalTest) return;
+
+        const newQuestion: Question = {
+            questionId: Date.now().toString(),
+            question: { english: "", español: "" },
+            options: [
+                { id: "option1", text: { english: "", español: "" } },
+                { id: "option2", text: { english: "", español: "" } }
+            ],
+            correctOptionId: "option1"
+        };
+
+        finalTest.questions.push(newQuestion);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const removeQuestion = (phaseIndex: number, questionIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        const finalTest = newPhases[phaseIndex].finalTest;
+
+        if (!finalTest) return;
+
+        finalTest.questions = finalTest.questions.filter((_, i) => i !== questionIndex);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const addQuestionOption = (phaseIndex: number, questionIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        const question = newPhases[phaseIndex].finalTest?.questions[questionIndex];
+
+        if (!question) return;
+
+        const newOptionId = `option${question.options.length + 1}`;
+        question.options.push({
+            id: newOptionId,
+            text: { english: "", español: "" }
+        });
+
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const removeQuestionOption = (phaseIndex: number, questionIndex: number, optionIndex: number) => {
+        const newPhases = [...currentForm.phases];
+        const question = newPhases[phaseIndex].finalTest?.questions[questionIndex];
+
+        if (!question || question.options.length <= 2) {
+            toast.error('Questions must have at least 2 options');
+            return;
+        }
+
+        question.options = question.options.filter((_, i) => i !== optionIndex);
+        setCurrentForm({ ...currentForm, phases: newPhases });
+    };
+
+    const handleSubmit = async () => {
+        try {
+            if (!currentForm.pathologyId) {
+                toast.error('Please select a pathology');
+                return;
+            }
+
+            if (editingProgram) {
+                await axios.patch(`/api/phase/${editingProgram._id}`, currentForm);
+                toast.success('Phase program updated');
+            } else {
+                await axios.post('/api/phase', currentForm);
+                toast.success('Phase program created');
+            }
+
+            fetchPrograms();
+            setIsDialogOpen(false);
+        } catch (error) {
+            console.error('Error saving program:', error);
+            toast.error('Failed to save phase program');
+        }
+    };
+
+    const handleDelete = async (id: string) => {
+        if (!confirm('Are you sure? This will delete all videos from storage.')) return;
+
+        try {
+            await axios.delete(`/api/phase/${id}`);
+            toast.success('Phase program deleted');
+            fetchPrograms();
+        } catch (error) {
+            console.error('Error deleting program:', error);
+            toast.error('Failed to delete phase program');
+        }
+    };
+
+    return (
+        <div className="space-y-6">
+            <div className="flex items-center justify-between">
+                <div>
+                    <h1 className="text-3xl font-bold">Phase Training Control</h1>
+                    <p className="text-gray-600">Manage patient rehabilitation phase programs</p>
+                </div>
+                <Button onClick={() => openDialog()}>
+                    <MdAdd className="mr-2" /> Create Phase Program
+                </Button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {programs.map((program) => (
+                    <Card key={program._id}>
+                        <CardHeader>
+                            <CardTitle className="flex items-center justify-between">
+                                <span>
+                                    {pathologies.find(p => p._id === program.pathologyId)?.title.english || 'Unknown'}
+                                </span>
+                                <Badge>v{program.version}</Badge>
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-3">
+                            <p className="text-sm text-gray-600">
+                                {program.phases.length} phase{program.phases.length !== 1 ? 's' : ''}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                                Updated: {new Date(program.updatedAt).toLocaleDateString()}
+                            </p>
+                            <div className="flex gap-2">
+                                <Button variant="outline" size="sm" onClick={() => openDialog(program)}>
+                                    <MdEdit className="mr-1" /> Edit
+                                </Button>
+                                <Button variant="destructive" size="sm" onClick={() => handleDelete(program._id)}>
+                                    <MdDelete className="mr-1" /> Delete
+                                </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+                ))}
+            </div>
+
+            {/* Edit/Create Dialog */}
+            <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+                <DialogContent className="max-w-[95vw] lg:max-w-[85vw] xl:max-w-7xl max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {editingProgram ? 'Edit Phase Program' : 'Create Phase Program'}
+                        </DialogTitle>
+                    </DialogHeader>
+
+                    <div className="space-y-6">
+                        {/* Pathology & Version */}
+                        <div className="grid grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <Label>Pathology</Label>
+                                <Select
+                                    value={currentForm.pathologyId}
+                                    onValueChange={(value) => setCurrentForm({ ...currentForm, pathologyId: value })}
+                                >
+                                    <SelectTrigger>
+                                        <SelectValue placeholder="Select pathology" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {pathologies.map(p => (
+                                            <SelectItem key={p._id} value={p._id}>
+                                                {p.title.english || p.title.español}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Version</Label>
+                                <Input
+                                    type="number"
+                                    value={currentForm.version}
+                                    onChange={(e) => setCurrentForm({ ...currentForm, version: parseInt(e.target.value) || 1 })}
+                                    min={1}
+                                />
+                            </div>
+                        </div>
+
+                        {/* Phases */}
+                        <div className="space-y-4">
+                            <div className="flex items-center justify-between">
+                                <h3 className="font-semibold text-lg">Phases</h3>
+                                <Button type="button" onClick={addPhase}>
+                                    <MdAdd className="mr-2" /> Add Phase
+                                </Button>
+                            </div>
+
+                            {currentForm.phases.map((phase, phaseIdx) => (
+                                <Card key={phase.phaseId} className="border-2">
+                                    <CardHeader className="bg-gray-50">
+                                        <div className="flex items-center justify-between">
+                                            <CardTitle className="text-base">
+                                                Phase {phaseIdx + 1} (Order: {phase.order})
+                                            </CardTitle>
+                                            <div className="flex gap-2">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => movePhase(phaseIdx, 'up')}
+                                                    disabled={phaseIdx === 0}
+                                                >
+                                                    <MdArrowUpward />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => movePhase(phaseIdx, 'down')}
+                                                    disabled={phaseIdx === currentForm.phases.length - 1}
+                                                >
+                                                    <MdArrowDownward />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="destructive"
+                                                    size="sm"
+                                                    onClick={() => removePhase(phaseIdx)}
+                                                >
+                                                    <MdDelete />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => setExpandedPhase(expandedPhase === phase.phaseId ? null : phase.phaseId)}
+                                                >
+                                                    {expandedPhase === phase.phaseId ? '−' : '+'}
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </CardHeader>
+
+                                    {expandedPhase === phase.phaseId && (
+                                        <CardContent className="space-y-4 pt-4">
+                                            {/* Phase Title */}
+                                            <div className="space-y-2">
+                                                <Label className="font-semibold">Phase Title</Label>
+                                                <div className="grid grid-cols-2 gap-4">
+                                                    <div>
+                                                        <Label className="text-sm">English</Label>
+                                                        <Input
+                                                            value={phase.title.english}
+                                                            onChange={(e) => {
+                                                                const newPhases = [...currentForm.phases];
+                                                                newPhases[phaseIdx].title.english = e.target.value;
+                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                            }}
+                                                            placeholder="Phase title in English"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <Label className="text-sm">Español</Label>
+                                                        <Input
+                                                            value={phase.title.español}
+                                                            onChange={(e) => {
+                                                                const newPhases = [...currentForm.phases];
+                                                                newPhases[phaseIdx].title.español = e.target.value;
+                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                            }}
+                                                            placeholder="Título de fase en español"
+                                                        />
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Phase Duration */}
+                                            <div className="space-y-2">
+                                                <Label className="font-semibold">Duration (Days)</Label>
+                                                <Input
+                                                    type="number"
+                                                    value={phase.durationDays}
+                                                    onChange={(e) => {
+                                                        const newPhases = [...currentForm.phases];
+                                                        newPhases[phaseIdx].durationDays = parseInt(e.target.value) || 1;
+                                                        setCurrentForm({ ...currentForm, phases: newPhases });
+                                                    }}
+                                                    min={1}
+                                                    placeholder="Number of days for this phase"
+                                                    className="max-w-xs"
+                                                />
+                                            </div>
+
+                                            {/* Phase Description */}
+                                            <div className="space-y-2">
+                                                <Label className="font-semibold">Description</Label>
+                                                <div className="grid grid-cols-2 gap-4">
+                                                    <div>
+                                                        <Label className="text-sm">English</Label>
+                                                        <RichTextEditor
+                                                            content={phase.description.english}
+                                                            onChange={(html) => {
+                                                                const newPhases = [...currentForm.phases];
+                                                                newPhases[phaseIdx].description.english = html;
+                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                            }}
+                                                            lang="english"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <Label className="text-sm">Español</Label>
+                                                        <RichTextEditor
+                                                            content={phase.description.español}
+                                                            onChange={(html) => {
+                                                                const newPhases = [...currentForm.phases];
+                                                                newPhases[phaseIdx].description.español = html;
+                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                            }}
+                                                            lang="español"
+                                                        />
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Tasks */}
+                                            <div className="space-y-3">
+                                                <div className="flex items-center justify-between">
+                                                    <Label className="font-semibold">Tasks / Exercises</Label>
+                                                    <Button type="button" size="sm" onClick={() => addTask(phaseIdx)}>
+                                                        <MdAdd className="mr-1" /> Add Task
+                                                    </Button>
+                                                </div>
+
+                                                {phase.tasks.map((task, taskIdx) => (
+                                                    <Card key={task.taskId} className="border">
+                                                        <CardHeader className="py-3">
+                                                            <div className="flex items-center justify-between">
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="text-sm font-medium">Task/Exercise {taskIdx + 1}</span>
+                                                                    <Badge variant="outline">{task.difficulty}</Badge>
+                                                                </div>
+                                                                <div className="flex gap-1">
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={() => moveTask(phaseIdx, taskIdx, 'up')}
+                                                                        disabled={taskIdx === 0}
+                                                                    >
+                                                                        <MdArrowUpward size={16} />
+                                                                    </Button>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={() => moveTask(phaseIdx, taskIdx, 'down')}
+                                                                        disabled={taskIdx === phase.tasks.length - 1}
+                                                                    >
+                                                                        <MdArrowDownward size={16} />
+                                                                    </Button>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="destructive"
+                                                                        size="sm"
+                                                                        onClick={() => removeTask(phaseIdx, taskIdx)}
+                                                                    >
+                                                                        <MdDelete size={16} />
+                                                                    </Button>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={() => setExpandedTask(expandedTask === task.taskId ? null : task.taskId)}
+                                                                    >
+                                                                        {expandedTask === task.taskId ? '−' : '+'}
+                                                                    </Button>
+                                                                </div>
+                                                            </div>
+                                                        </CardHeader>
+
+                                                        {expandedTask === task.taskId && (
+                                                            <CardContent className="space-y-4">
+                                                                {/* Task Difficulty */}
+                                                                <div className="space-y-2">
+                                                                    <Label>Difficulty</Label>
+                                                                    <Select
+                                                                        value={task.difficulty}
+                                                                        onValueChange={(value) => {
+                                                                            const newPhases = [...currentForm.phases];
+                                                                            newPhases[phaseIdx].tasks[taskIdx].difficulty = value;
+                                                                            setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                        }}
+                                                                    >
+                                                                        <SelectTrigger>
+                                                                            <SelectValue />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            {DIFFICULTY_OPTIONS.map(opt => (
+                                                                                <SelectItem key={opt.value} value={opt.value}>
+                                                                                    {opt.label.english} / {opt.label.español}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                </div>
+
+                                                                {/* Task Title */}
+                                                                <div className="space-y-2">
+                                                                    <Label>Task Title</Label>
+                                                                    <div className="grid grid-cols-2 gap-4">
+                                                                        <Input
+                                                                            value={task.title.english}
+                                                                            onChange={(e) => {
+                                                                                const newPhases = [...currentForm.phases];
+                                                                                newPhases[phaseIdx].tasks[taskIdx].title.english = e.target.value;
+                                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                            }}
+                                                                            placeholder="English"
+                                                                        />
+                                                                        <Input
+                                                                            value={task.title.español}
+                                                                            onChange={(e) => {
+                                                                                const newPhases = [...currentForm.phases];
+                                                                                newPhases[phaseIdx].tasks[taskIdx].title.español = e.target.value;
+                                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                            }}
+                                                                            placeholder="Español"
+                                                                        />
+                                                                    </div>
+                                                                </div>
+
+                                                                {/* Key Points */}
+                                                                <Tabs defaultValue="english" className="w-full">
+                                                                    <TabsList>
+                                                                        <TabsTrigger value="english">Key Points (EN)</TabsTrigger>
+                                                                        <TabsTrigger value="español">Puntos Clave (ES)</TabsTrigger>
+                                                                    </TabsList>
+                                                                    {['english', 'español'].map(lang => (
+                                                                        <TabsContent key={lang} value={lang} className="space-y-2">
+                                                                            <div className="flex gap-2">
+                                                                                <Input
+                                                                                    placeholder={`Add key point in ${lang}`}
+                                                                                    onKeyDown={(e) => {
+                                                                                        if (e.key === 'Enter') {
+                                                                                            e.preventDefault();
+                                                                                            addArrayItem(phaseIdx, taskIdx, 'keyPoints', lang as 'english' | 'español', e.currentTarget.value);
+                                                                                            e.currentTarget.value = '';
+                                                                                        }
+                                                                                    }}
+                                                                                />
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    size="sm"
+                                                                                    onClick={(e) => {
+                                                                                        const input = e.currentTarget.previousElementSibling as HTMLInputElement;
+                                                                                        addArrayItem(phaseIdx, taskIdx, 'keyPoints', lang as 'english' | 'español', input.value);
+                                                                                        input.value = '';
+                                                                                    }}
+                                                                                >
+                                                                                    <MdAdd />
+                                                                                </Button>
+                                                                            </div>
+                                                                            <div className="space-y-1">
+                                                                                {task.keyPoints[lang as 'english' | 'español'].map((point, idx) => (
+                                                                                    <div key={idx} className="flex items-center gap-2 text-sm bg-blue-50 p-2 rounded">
+                                                                                        <span className="flex-1">{point}</span>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => removeArrayItem(phaseIdx, taskIdx, 'keyPoints', lang as 'english' | 'español', idx)}
+                                                                                            className="text-red-600"
+                                                                                        >
+                                                                                            <MdClose size={16} />
+                                                                                        </button>
+                                                                                    </div>
+                                                                                ))}
+                                                                            </div>
+                                                                        </TabsContent>
+                                                                    ))}
+                                                                </Tabs>
+
+                                                                {/* Safety Warnings */}
+                                                                <Tabs defaultValue="english" className="w-full">
+                                                                    <TabsList>
+                                                                        <TabsTrigger value="english">Safety Warnings (EN)</TabsTrigger>
+                                                                        <TabsTrigger value="español">Advertencias (ES)</TabsTrigger>
+                                                                    </TabsList>
+                                                                    {['english', 'español'].map(lang => (
+                                                                        <TabsContent key={lang} value={lang} className="space-y-2">
+                                                                            <div className="flex gap-2">
+                                                                                <Input
+                                                                                    placeholder={`Add safety warning in ${lang}`}
+                                                                                    onKeyDown={(e) => {
+                                                                                        if (e.key === 'Enter') {
+                                                                                            e.preventDefault();
+                                                                                            addArrayItem(phaseIdx, taskIdx, 'safetyWarnings', lang as 'english' | 'español', e.currentTarget.value);
+                                                                                            e.currentTarget.value = '';
+                                                                                        }
+                                                                                    }}
+                                                                                />
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    size="sm"
+                                                                                    onClick={(e) => {
+                                                                                        const input = e.currentTarget.previousElementSibling as HTMLInputElement;
+                                                                                        addArrayItem(phaseIdx, taskIdx, 'safetyWarnings', lang as 'english' | 'español', input.value);
+                                                                                        input.value = '';
+                                                                                    }}
+                                                                                >
+                                                                                    <MdAdd />
+                                                                                </Button>
+                                                                            </div>
+                                                                            <div className="space-y-1">
+                                                                                {task.safetyWarnings[lang as 'english' | 'español'].map((warning, idx) => (
+                                                                                    <div key={idx} className="flex items-center gap-2 text-sm bg-red-50 p-2 rounded">
+                                                                                        <span className="flex-1">{warning}</span>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => removeArrayItem(phaseIdx, taskIdx, 'safetyWarnings', lang as 'english' | 'español', idx)}
+                                                                                            className="text-red-600"
+                                                                                        >
+                                                                                            <MdClose size={16} />
+                                                                                        </button>
+                                                                                    </div>
+                                                                                ))}
+                                                                            </div>
+                                                                        </TabsContent>
+                                                                    ))}
+                                                                </Tabs>
+
+                                                                {/* Video Sets */}
+                                                                <div className="space-y-3">
+                                                                    <div className="flex items-center justify-between">
+                                                                        <Label className="font-semibold">Video Sets</Label>
+                                                                        <Button type="button" size="sm" onClick={() => addVideoSet(phaseIdx, taskIdx)}>
+                                                                            <MdAdd className="mr-1" /> Add Video Set
+                                                                        </Button>
+                                                                    </div>
+
+                                                                    {task.videoSets.map((videoSet, setIdx) => (
+                                                                        <Card key={videoSet.setId} className="p-3 bg-gray-50">
+                                                                            <div className="space-y-3">
+                                                                                <div className="flex items-center justify-between">
+                                                                                    <span className="text-sm font-medium">Set {setIdx + 1}</span>
+                                                                                    <Button
+                                                                                        type="button"
+                                                                                        variant="destructive"
+                                                                                        size="sm"
+                                                                                        onClick={() => removeVideoSet(phaseIdx, taskIdx, setIdx)}
+                                                                                    >
+                                                                                        <MdDelete size={16} />
+                                                                                    </Button>
+                                                                                </div>
+
+                                                                                <div className="space-y-2">
+                                                                                    <Label>Reps</Label>
+                                                                                    <Input
+                                                                                        type="number"
+                                                                                        value={videoSet.reps}
+                                                                                        onChange={(e) => {
+                                                                                            const newPhases = [...currentForm.phases];
+                                                                                            newPhases[phaseIdx].tasks[taskIdx].videoSets[setIdx].reps = parseInt(e.target.value) || 10;
+                                                                                            setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                                        }}
+                                                                                        min={1}
+                                                                                    />
+                                                                                </div>
+
+                                                                                {/* English Video */}
+                                                                                <div className="space-y-2">
+                                                                                    <Label>English Video</Label>
+                                                                                    {videoSet.videoUrl?.english ? (
+                                                                                        <div className="space-y-2">
+                                                                                            <video
+                                                                                                src={videoSet.videoUrl.english}
+                                                                                                controls
+                                                                                                className="w-full h-48 bg-black rounded"
+                                                                                            />
+                                                                                            <Button
+                                                                                                type="button"
+                                                                                                variant="outline"
+                                                                                                size="sm"
+                                                                                                onClick={() => {
+                                                                                                    const input = document.createElement('input');
+                                                                                                    input.type = 'file';
+                                                                                                    input.accept = 'video/*';
+                                                                                                    input.onchange = (e) => {
+                                                                                                        const file = (e.target as HTMLInputElement).files?.[0];
+                                                                                                        if (file) handleVideoUpload(file, phaseIdx, taskIdx, setIdx, 'english');
+                                                                                                    };
+                                                                                                    input.click();
+                                                                                                }}
+                                                                                            >
+                                                                                                Replace
+                                                                                            </Button>
+                                                                                        </div>
+                                                                                    ) : (
+                                                                                        <Button
+                                                                                            type="button"
+                                                                                            variant="outline"
+                                                                                            size="sm"
+                                                                                            disabled={uploadingVideo}
+                                                                                            onClick={() => {
+                                                                                                const input = document.createElement('input');
+                                                                                                input.type = 'file';
+                                                                                                input.accept = 'video/*';
+                                                                                                input.onchange = (e) => {
+                                                                                                    const file = (e.target as HTMLInputElement).files?.[0];
+                                                                                                    if (file) handleVideoUpload(file, phaseIdx, taskIdx, setIdx, 'english');
+                                                                                                };
+                                                                                                input.click();
+                                                                                            }}
+                                                                                        >
+                                                                                            <MdPlayCircle className="mr-1" /> Upload EN Video
+                                                                                        </Button>
+                                                                                    )}
+                                                                                </div>
+
+                                                                                {/* Spanish Video */}
+                                                                                <div className="space-y-2">
+                                                                                    <div className="flex items-center gap-2">
+                                                                                        <Label>Spanish Video</Label>
+                                                                                        <span className="text-xs text-gray-500 italic">(Optional - defaults to English if not uploaded)</span>
+                                                                                    </div>
+                                                                                    {videoSet.videoUrl?.español ? (
+                                                                                        <div className="space-y-2">
+                                                                                            <video
+                                                                                                src={videoSet.videoUrl.español}
+                                                                                                controls
+                                                                                                className="w-full h-48 bg-black rounded"
+                                                                                            />
+                                                                                            <Button
+                                                                                                type="button"
+                                                                                                variant="outline"
+                                                                                                size="sm"
+                                                                                                onClick={() => {
+                                                                                                    const input = document.createElement('input');
+                                                                                                    input.type = 'file';
+                                                                                                    input.accept = 'video/*';
+                                                                                                    input.onchange = (e) => {
+                                                                                                        const file = (e.target as HTMLInputElement).files?.[0];
+                                                                                                        if (file) handleVideoUpload(file, phaseIdx, taskIdx, setIdx, 'español');
+                                                                                                    };
+                                                                                                    input.click();
+                                                                                                }}
+                                                                                            >
+                                                                                                Replace
+                                                                                            </Button>
+                                                                                        </div>
+                                                                                    ) : (
+                                                                                        <Button
+                                                                                            type="button"
+                                                                                            variant="outline"
+                                                                                            size="sm"
+                                                                                            disabled={uploadingVideo}
+                                                                                            onClick={() => {
+                                                                                                const input = document.createElement('input');
+                                                                                                input.type = 'file';
+                                                                                                input.accept = 'video/*';
+                                                                                                input.onchange = (e) => {
+                                                                                                    const file = (e.target as HTMLInputElement).files?.[0];
+                                                                                                    if (file) handleVideoUpload(file, phaseIdx, taskIdx, setIdx, 'español');
+                                                                                                };
+                                                                                                input.click();
+                                                                                            }}
+                                                                                        >
+                                                                                            <MdPlayCircle className="mr-1" /> Upload ES Video
+                                                                                        </Button>
+                                                                                    )}
+                                                                                </div>
+                                                                            </div>
+                                                                        </Card>
+                                                                    ))}
+                                                                </div>
+                                                            </CardContent>
+                                                        )}
+                                                    </Card>
+                                                ))}
+                                            </div>
+
+                                            {/* Final Test */}
+                                            <div className="space-y-3">
+                                                <div className="flex items-center justify-between">
+                                                    <Label className="font-semibold">Final Test</Label>
+                                                    {!phase.finalTest ? (
+                                                        <Button type="button" size="sm" onClick={() => addFinalTest(phaseIdx)}>
+                                                            <MdAdd className="mr-1" /> Add Final Test
+                                                        </Button>
+                                                    ) : (
+                                                        <Button type="button" size="sm" variant="destructive" onClick={() => removeFinalTest(phaseIdx)}>
+                                                            <MdDelete className="mr-1" /> Remove Test
+                                                        </Button>
+                                                    )}
+                                                </div>
+
+                                                {phase.finalTest && (
+                                                    <Card className="p-4 space-y-4">
+                                                        {/* Test Title */}
+                                                        <div className="space-y-2">
+                                                            <Label>Test Title</Label>
+                                                            <div className="grid grid-cols-2 gap-4">
+                                                                <Input
+                                                                    value={phase.finalTest.title.english}
+                                                                    onChange={(e) => {
+                                                                        const newPhases = [...currentForm.phases];
+                                                                        if (newPhases[phaseIdx].finalTest) {
+                                                                            newPhases[phaseIdx].finalTest!.title.english = e.target.value;
+                                                                            setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                        }
+                                                                    }}
+                                                                    placeholder="English"
+                                                                />
+                                                                <Input
+                                                                    value={phase.finalTest.title.español}
+                                                                    onChange={(e) => {
+                                                                        const newPhases = [...currentForm.phases];
+                                                                        if (newPhases[phaseIdx].finalTest) {
+                                                                            newPhases[phaseIdx].finalTest!.title.español = e.target.value;
+                                                                            setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                        }
+                                                                    }}
+                                                                    placeholder="Español"
+                                                                />
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Questions */}
+                                                        <div className="space-y-3">
+                                                            <div className="flex items-center justify-between">
+                                                                <Label>Questions</Label>
+                                                                <Button type="button" size="sm" onClick={() => addQuestion(phaseIdx)}>
+                                                                    <MdAdd className="mr-1" /> Add Question
+                                                                </Button>
+                                                            </div>
+
+                                                            {phase.finalTest.questions.map((question, qIdx) => (
+                                                                <Card key={question.questionId} className="p-3 bg-gray-50">
+                                                                    <div className="space-y-3">
+                                                                        <div className="flex items-center justify-between">
+                                                                            <span className="text-sm font-medium">Question {qIdx + 1}</span>
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="destructive"
+                                                                                size="sm"
+                                                                                onClick={() => removeQuestion(phaseIdx, qIdx)}
+                                                                            >
+                                                                                <MdDelete size={16} />
+                                                                            </Button>
+                                                                        </div>
+
+                                                                        <div className="space-y-2">
+                                                                            <Label>Question Text</Label>
+                                                                            <div className="grid grid-cols-2 gap-4">
+                                                                                <Textarea
+                                                                                    value={question.question.english}
+                                                                                    onChange={(e) => {
+                                                                                        const newPhases = [...currentForm.phases];
+                                                                                        const test = newPhases[phaseIdx].finalTest;
+                                                                                        if (test) {
+                                                                                            test.questions[qIdx].question.english = e.target.value;
+                                                                                            setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                                        }
+                                                                                    }}
+                                                                                    placeholder="English"
+                                                                                    rows={2}
+                                                                                />
+                                                                                <Textarea
+                                                                                    value={question.question.español}
+                                                                                    onChange={(e) => {
+                                                                                        const newPhases = [...currentForm.phases];
+                                                                                        const test = newPhases[phaseIdx].finalTest;
+                                                                                        if (test) {
+                                                                                            test.questions[qIdx].question.español = e.target.value;
+                                                                                            setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                                        }
+                                                                                    }}
+                                                                                    placeholder="Español"
+                                                                                    rows={2}
+                                                                                />
+                                                                            </div>
+                                                                        </div>
+
+                                                                        <div className="space-y-2">
+                                                                            <div className="flex items-center justify-between">
+                                                                                <Label>Options</Label>
+                                                                                <Button type="button" size="sm" onClick={() => addQuestionOption(phaseIdx, qIdx)}>
+                                                                                    <MdAdd size={16} />
+                                                                                </Button>
+                                                                            </div>
+
+                                                                            {question.options.map((option, optIdx) => (
+                                                                                <div key={option.id} className="flex gap-2">
+                                                                                    <input
+                                                                                        type="radio"
+                                                                                        checked={question.correctOptionId === option.id}
+                                                                                        onChange={() => {
+                                                                                            const newPhases = [...currentForm.phases];
+                                                                                            const test = newPhases[phaseIdx].finalTest;
+                                                                                            if (test) {
+                                                                                                test.questions[qIdx].correctOptionId = option.id;
+                                                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                                            }
+                                                                                        }}
+                                                                                        title="Correct answer"
+                                                                                    />
+                                                                                    <Input
+                                                                                        value={option.text.english}
+                                                                                        onChange={(e) => {
+                                                                                            const newPhases = [...currentForm.phases];
+                                                                                            const test = newPhases[phaseIdx].finalTest;
+                                                                                            if (test) {
+                                                                                                test.questions[qIdx].options[optIdx].text.english = e.target.value;
+                                                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                                            }
+                                                                                        }}
+                                                                                        placeholder="EN"
+                                                                                        className="flex-1"
+                                                                                    />
+                                                                                    <Input
+                                                                                        value={option.text.español}
+                                                                                        onChange={(e) => {
+                                                                                            const newPhases = [...currentForm.phases];
+                                                                                            const test = newPhases[phaseIdx].finalTest;
+                                                                                            if (test) {
+                                                                                                test.questions[qIdx].options[optIdx].text.español = e.target.value;
+                                                                                                setCurrentForm({ ...currentForm, phases: newPhases });
+                                                                                            }
+                                                                                        }}
+                                                                                        placeholder="ES"
+                                                                                        className="flex-1"
+                                                                                    />
+                                                                                    <Button
+                                                                                        type="button"
+                                                                                        variant="ghost"
+                                                                                        size="sm"
+                                                                                        onClick={() => removeQuestionOption(phaseIdx, qIdx, optIdx)}
+                                                                                    >
+                                                                                        <MdClose size={16} />
+                                                                                    </Button>
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    </div>
+                                                                </Card>
+                                                            ))}
+                                                        </div>
+                                                    </Card>
+                                                )}
+                                            </div>
+                                        </CardContent>
+                                    )}
+                                </Card>
+                            ))}
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-4 border-t">
+                            <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="button" onClick={handleSubmit}>
+                                {editingProgram ? 'Update' : 'Create'} Program
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}
+
+export default PhaseControl;
